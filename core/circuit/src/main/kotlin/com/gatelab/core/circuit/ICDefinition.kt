@@ -95,10 +95,14 @@ data class ICDefinition(
         }
 
         /**
-         * The ordered external pins for the layout editor, before side overrides are
-         * applied. Input and output ordering matches the packaged definition.
+         * The ordered external pins for the layout editor. Input and output ordering
+         * matches the packaged definition. Pass [sideOverrides] to keep an existing
+         * chip's edge choices when editing it.
          */
-        fun packagePins(circuit: DigitalCircuit): List<ICPackagePin> {
+        fun packagePins(
+            circuit: DigitalCircuit,
+            sideOverrides: Map<String, ICPinSide> = emptyMap()
+        ): List<ICPackagePin> {
             val inputs = circuit.components.values
                 .filter { it.kind == ComponentKind.INPUT_PIN }
                 .sortedWith(compareBy({ it.position.y }, { it.position.x }))
@@ -112,14 +116,18 @@ data class ICDefinition(
                     componentId = component.id,
                     name = inputNames[index],
                     direction = PortDirection.INPUT,
-                    side = ICPinSide.LEFT
+                    side = sideOverrides[component.id]
+                        ?.takeUnless { it == ICPinSide.AUTO }
+                        ?: ICPinSide.LEFT
                 )
             } + outputs.mapIndexed { index, component ->
                 ICPackagePin(
                     componentId = component.id,
                     name = outputNames[index],
                     direction = PortDirection.OUTPUT,
-                    side = ICPinSide.RIGHT
+                    side = sideOverrides[component.id]
+                        ?.takeUnless { it == ICPinSide.AUTO }
+                        ?: ICPinSide.RIGHT
                 )
             }
         }

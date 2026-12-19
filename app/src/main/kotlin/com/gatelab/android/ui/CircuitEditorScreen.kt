@@ -1,6 +1,7 @@
 package com.gatelab.android.ui
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
@@ -30,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
@@ -58,6 +60,7 @@ import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.ZoomOutMap
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -71,6 +74,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -148,6 +152,7 @@ fun CircuitEditorScreen(
     var showLogic by remember { mutableStateOf(false) }
     var showExportImage by remember { mutableStateOf(false) }
     var showSaveIC by remember { mutableStateOf(false) }
+    var showFinishChipConfirm by remember { mutableStateOf(false) }
     var showOverflow by remember { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var pendingImageExport by remember { mutableStateOf<ImageExportOptions?>(null) }
@@ -511,6 +516,24 @@ fun CircuitEditorScreen(
         return
     }
 
+    val canHandleChipBack = uiState.editingIC != null &&
+        !showOverflow &&
+        !showPalette &&
+        !showProperties &&
+        !showLibrary &&
+        !showExpression &&
+        !showLogic &&
+        !showExportImage &&
+        !showSaveIC &&
+        !showFinishChipConfirm
+    BackHandler(enabled = canHandleChipBack) {
+        if (uiState.isDirty) {
+            showFinishChipConfirm = true
+        } else {
+            viewModel.finishEditingIC()
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
@@ -519,6 +542,24 @@ fun CircuitEditorScreen(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface
                 ),
+                navigationIcon = {
+                    if (uiState.editingIC != null) {
+                        IconButton(
+                            onClick = {
+                                if (uiState.isDirty) {
+                                    showFinishChipConfirm = true
+                                } else {
+                                    viewModel.finishEditingIC()
+                                }
+                            }
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Cancel chip editing"
+                            )
+                        }
+                    }
+                },
                 title = {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -541,9 +582,17 @@ fun CircuitEditorScreen(
                             }
                         }
                         Text(
-                            text = "${uiState.circuit.components.size} components · tick ${uiState.curTick}",
+                            text = if (uiState.editingIC != null) {
+                                "Editing chip · ${uiState.circuit.components.size} components"
+                            } else {
+                                "${uiState.circuit.components.size} components · tick ${uiState.curTick}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (uiState.editingIC != null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
                 },
@@ -588,16 +637,18 @@ fun CircuitEditorScreen(
                             expanded = showOverflow,
                             onDismissRequest = { showOverflow = false }
                         ) {
-                            MenuItem(
-                                icon = Icons.Default.Save,
-                                label = "Save circuit"
-                            ) {
-                                showOverflow = false
-                                viewModel.saveCircuit(uiState.circuit.name)
+                            if (uiState.editingIC == null) {
+                                MenuItem(
+                                    icon = Icons.Default.Save,
+                                    label = "Save circuit"
+                                ) {
+                                    showOverflow = false
+                                    viewModel.saveCircuit(uiState.circuit.name)
+                                }
                             }
                             MenuItem(
                                 icon = Icons.Default.Memory,
-                                label = "Save as IC"
+                                label = if (uiState.editingIC != null) "Update chip" else "Save as IC"
                             ) {
                                 showOverflow = false
                                 closeSheets()
@@ -1024,6 +1075,10 @@ fun CircuitEditorScreen(
                 showLibrary = false
                 showSaveIC = true
             },
+            onEditIC = { chip ->
+                showLibrary = false
+                viewModel.editIC(chip)
+            },
             onDeleteIC = viewModel::deleteIC
         )
     }
@@ -1039,13 +1094,52 @@ fun CircuitEditorScreen(
     }
 
     if (showSaveIC) {
+        val editingDefinition = uiState.editingIC
         SaveICDialog(
-            defaultName = uiState.circuit.name,
-            pins = ICDefinition.packagePins(uiState.circuit),
+            defaultName = editingDefinition?.name ?: uiState.circuit.name,
+            pins = ICDefinition.packagePins(
+                circuit = uiState.circuit,
+                sideOverrides = editingDefinition?.let { definition ->
+                    (definition.inputs + definition.outputs)
+                        .associate { it.componentId to it.side }
+                }.orEmpty()
+            ),
+            editing = editingDefinition != null,
             onDismiss = { showSaveIC = false },
             onConfirm = { name, sides ->
-                if (viewModel.packageCurrentAsIC(name, sides)) {
-                    showSaveIC = false
+                val saved = if (editingDefinition != null) {
+                    viewModel.updateIC(name, sides)
+                } else {
+                    viewModel.packageCurrentAsIC(name, sides)
+                }
+                if (saved) showSaveIC = false
+            }
+        )
+    }
+
+    if (showFinishChipConfirm) {
+        AlertDialog(
+            onDismissRequest = { showFinishChipConfirm = false },
+            title = { Text("Discard chip changes?") },
+            text = {
+                Text(
+                    "Your changes to \"${uiState.editingIC?.name ?: "this chip"}\" " +
+                        "have not been saved yet."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showFinishChipConfirm = false
+                        viewModel.finishEditingIC()
+                    }
+                ) {
+                    Text("Discard")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFinishChipConfirm = false }) {
+                    Text("Keep editing")
                 }
             }
         )

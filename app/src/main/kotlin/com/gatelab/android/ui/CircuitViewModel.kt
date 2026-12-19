@@ -66,6 +66,7 @@ data class CircuitUiState(
     val savedCircuits: List<SavedCircuitSummary> = emptyList(),
     val savedICs: List<SavedICSummary> = emptyList(),
     val icDefinitions: List<ICDefinition> = emptyList(),
+    val editingIC: ICDefinition? = null,
     val message: String? = null,
     val messageId: Long = 0L,
     val messageIsHelper: Boolean = true,
@@ -104,6 +105,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     private var autosaveJob: Job? = null
     private var transactionBefore: DigitalCircuit? = null
     private var icDefinitions: Map<String, ICDefinition> = emptyMap()
+    private var chipEditReturnCircuit: DigitalCircuit? = null
 
     init {
         val initial = repository.loadSession() ?: SampleCircuits.halfAdder()
@@ -189,6 +191,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         autosaveJob?.cancel()
         autosaveJob = viewModelScope.launch {
             delay(700)
+            if (_uiState.value.editingIC != null) return@launch
             val circuit = _uiState.value.circuit
             withContext(Dispatchers.IO) { repository.saveSession(circuit) }
         }
@@ -871,6 +874,76 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         return true
     }
 
+    /**
+     * Opens an existing chip's internal circuit for editing. The current workspace is
+     * kept in memory and restored when the user finishes editing.
+     */
+    fun editIC(summary: SavedICSummary) {
+        val definition = icRepository.load(summary)
+        if (definition == null) {
+            showMessage("Could not open that chip", helper = false)
+            return
+        }
+        val returnCircuit = chipEditReturnCircuit ?: _uiState.value.circuit
+        loadCircuit(
+            circuit = definition.circuit,
+            description = "Editing chip \"${definition.name}\"",
+            persistSession = false
+        )
+        chipEditReturnCircuit = returnCircuit
+        _uiState.update { it.copy(editingIC = definition) }
+    }
+
+    /** Saves changes to the chip currently open in the editor, keeping its identity. */
+    fun updateIC(
+        name: String,
+        sides: Map<String, ICPinSide> = emptyMap()
+    ): Boolean {
+        val editing = _uiState.value.editingIC
+        if (editing == null) {
+            showMessage("Open a chip to edit first", helper = false)
+            return false
+        }
+        val definition = ICDefinition.create(
+            circuit = _uiState.value.circuit,
+            name = name,
+            sideOverrides = sides,
+            id = editing.id,
+            createdAt = editing.createdAt
+        )
+        if (definition == null) {
+            showMessage("Add at least one Input Pin and one Output Pin first", helper = false)
+            return false
+        }
+        if (icRepository.save(definition) == null) {
+            showMessage("Could not update chip", helper = false)
+            return false
+        }
+        applyDefinitions(icDefinitions + (definition.id to definition))
+        _uiState.update {
+            it.copy(
+                circuit = it.circuit.copy(name = definition.name),
+                editingIC = definition,
+                isDirty = false
+            )
+        }
+        showMessage(
+            "Updated chip \"${definition.name}\" · " +
+                "${definition.inputCount} in / ${definition.outputCount} out"
+        )
+        return true
+    }
+
+    /** Leaves chip editing and restores the circuit that was open before. */
+    fun finishEditingIC() {
+        val returnCircuit = chipEditReturnCircuit
+        if (returnCircuit == null) {
+            _uiState.update { it.copy(editingIC = null, isDirty = false) }
+            return
+        }
+        loadCircuit(returnCircuit, "Finished editing chip")
+    }
+
     fun deleteIC(summary: SavedICSummary) {
         if (!icRepository.delete(summary)) {
             showMessage("Could not delete chip", helper = false)
@@ -909,6 +982,10 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         )
 
     fun saveCircuit(name: String) {
+        if (_uiState.value.editingIC != null) {
+            showMessage("Update or finish editing this chip first", helper = false)
+            return
+        }
         val trimmed = name.trim().ifBlank { "Untitled Circuit" }
         val state = _uiState.value
         if (state.circuit.name != trimmed) {
@@ -1013,10 +1090,15 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    private fun loadCircuit(circuit: DigitalCircuit, description: String) {
+    private fun loadCircuit(
+        circuit: DigitalCircuit,
+        description: String,
+        persistSession: Boolean = true
+    ) {
         stopClock()
         autosaveJob?.cancel()
         transactionBefore = null
+        chipEditReturnCircuit = null
         history.reset(circuit)
         simulator.loadCircuit(circuit)
         _uiState.update { state ->
@@ -1035,24 +1117,29 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
                 undoDescription = null,
                 redoDescription = null,
                 isDirty = false,
+                editingIC = null,
                 message = description,
                 messageIsHelper = true
             )
         }
         _uiState.update { it.copy(messageId = it.messageId + 1) }
-        repository.saveSession(circuit)
+        if (persistSession) repository.saveSession(circuit)
     }
 
     fun onAppPause() {
         stopClock()
         autosaveJob?.cancel()
-        repository.saveSession(_uiState.value.circuit)
+        if (_uiState.value.editingIC == null) {
+            repository.saveSession(_uiState.value.circuit)
+        }
     }
 
     override fun onCleared() {
         super.onCleared()
         clockJob?.cancel()
         autosaveJob?.cancel()
-        repository.saveSession(_uiState.value.circuit)
+        if (_uiState.value.editingIC == null) {
+            repository.saveSession(_uiState.value.circuit)
+        }
     }
 }

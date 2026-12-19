@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Save
@@ -66,6 +67,7 @@ fun CircuitLibrarySheet(
     onImport: () -> Unit,
     onExport: () -> Unit,
     onPackageIC: () -> Unit = {},
+    onEditIC: (SavedICSummary) -> Unit = {},
     onDeleteIC: (SavedICSummary) -> Unit = {}
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -99,11 +101,22 @@ fun CircuitLibrarySheet(
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(10.dp))
-                Button(onClick = { onSave(name) }) {
+                Button(
+                    onClick = { onSave(name) },
+                    enabled = uiState.editingIC == null
+                ) {
                     Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Save")
                 }
+            }
+            if (uiState.editingIC != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Finish editing this chip before saving the workspace as a circuit.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             Spacer(Modifier.height(12.dp))
@@ -162,7 +175,7 @@ fun CircuitLibrarySheet(
                 OutlinedButton(onClick = onPackageIC) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Package")
+                    Text(if (uiState.editingIC != null) "Update chip" else "Package")
                 }
             }
             if (uiState.savedICs.isEmpty()) {
@@ -175,7 +188,11 @@ fun CircuitLibrarySheet(
                 )
             } else {
                 uiState.savedICs.forEach { chip ->
-                    ChipRow(chip = chip, onDelete = { onDeleteIC(chip) })
+                    ChipRow(
+                        chip = chip,
+                        onEdit = { onEditIC(chip) },
+                        onDelete = { onDeleteIC(chip) }
+                    )
                 }
             }
 
@@ -264,6 +281,7 @@ private fun SavedRow(
 @Composable
 private fun ChipRow(
     chip: SavedICSummary,
+    onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
     Surface(
@@ -297,6 +315,13 @@ private fun ChipRow(
                         "${chip.outputCount} ${if (chip.outputCount == 1) "output" else "outputs"}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = onEdit) {
+                Icon(
+                    Icons.Default.Edit,
+                    contentDescription = "Edit ${chip.name}",
+                    modifier = Modifier.size(20.dp)
                 )
             }
             IconButton(onClick = onDelete) {

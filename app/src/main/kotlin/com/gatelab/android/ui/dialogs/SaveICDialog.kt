@@ -65,6 +65,7 @@ import kotlin.math.min
 fun SaveICDialog(
     defaultName: String,
     pins: List<ICPackagePin>,
+    editing: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (String, Map<String, ICPinSide>) -> Unit
 ) {
@@ -87,9 +88,16 @@ fun SaveICDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
-                Text("Save as chip", fontWeight = FontWeight.SemiBold)
                 Text(
-                    text = "Reuse this circuit as a component in other circuits.",
+                    text = if (editing) "Update chip" else "Save as chip",
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (editing) {
+                        "Apply these changes to the existing chip. Its identity and placement stay the same."
+                    } else {
+                        "Reuse this circuit as a component in other circuits."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -183,7 +191,7 @@ fun SaveICDialog(
                 onClick = { onConfirm(name.trim(), choices.toMap()) },
                 enabled = canPackage
             ) {
-                Text("Save chip")
+                Text(if (editing) "Update chip" else "Save chip")
             }
         },
         dismissButton = {
